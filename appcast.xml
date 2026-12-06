@@ -3,13 +3,13 @@
     <channel>
         <title>Minimized Windows</title>
         <item>
-            <title>1.16</title>
-            <pubDate>Sat, 05 Dec 2026 22:50:32 -0600</pubDate>
-            <sparkle:version>17</sparkle:version>
-            <sparkle:shortVersionString>1.16</sparkle:shortVersionString>
+            <title>1.17</title>
+            <pubDate>Sat, 05 Dec 2026 22:59:16 -0600</pubDate>
+            <sparkle:version>18</sparkle:version>
+            <sparkle:shortVersionString>1.17</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/numeono/minimized-windows/releases/download/v1.16/Minimized-Windows-1.16-Apple-Silicon.zip" length="1553460" type="application/octet-stream" sparkle:edSignature="q8nFbYbFoVqyGY4xQKPGh+ryEj2zbo1+PINDTP/sAzdssUwbz1h+4Ylfsn4qCgD21Ed19I/khZbMCpDqTN4NAA=="/>
+            <enclosure url="https://github.com/numeono/minimized-windows/releases/download/v1.17/Minimized-Windows-1.17-Apple-Silicon.zip" length="1557991" type="application/octet-stream" sparkle:edSignature="3zdThFMhKBfMcOsMgN0ikynsQTOQDspmmQu2WAtEzfbBld3RPkDkVS8udDYN+oWW0J18bcwzRNaAHFGvbqaeBw=="/>
         </item>
     </channel>
 </rss>
