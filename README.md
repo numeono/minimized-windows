@@ -1,6 +1,6 @@
 # Minimized Windows
 
-A lightweight macOS app that lists your minimized windows. Right-click or Control-click the menu bar once, then click a window in the list to restore it.
+A lightweight macOS app that lists your minimized windows. Right-click or Control-click the center of the menu bar, then choose a window to restore it.
 
 Useful if you keep your Dock hidden or [**have your Dock disabled**](https://github.com/numeono/macOS#disable-the-dock).
 
@@ -16,17 +16,19 @@ Useful if you keep your Dock hidden or [**have your Dock disabled**](https://git
 
 ## Controls
 
-- Right-click or Control-click the menu bar once to leave the list open, then click a window. Click outside the dropdown or press Escape to dismiss it.
-- Or hold the right mouse button, or Control and the left mouse button, on the menu bar, slide down into the list, and release over a window to restore it. Releasing without a highlighted item cancels.
+On each display, the trigger extends about 7.5 cm to either side of the menu bar's midpoint. It includes the topmost pixel. The app uses the display's reported physical width, defaults to 200 points on each side when that width is unavailable, and leaves the outer quarters of the display free.
+
+- Right-click or Control-click once to leave the list open. You can release Control or move the pointer immediately. Click a window to restore it, click outside to dismiss the list, or press Escape.
+- To select in one gesture, press in the same area, hold for at least 0.2 seconds, then drag down at least 8 points. Release over a window to restore it. Releasing without a highlighted item cancels.
 - Choose Quit in the dropdown to stop the app.
 
-The dropdown uses a native macOS menu, including the system glass material, corner treatment, spacing, selection highlight, and separator above Quit. It is at least 360 points wide and centered horizontally on the click position, with its top edge below the menu bar from the moment it opens. Near a display edge, its position adjusts to keep it visible. The material follows the macOS version, appearance, and accessibility settings. Titles show their first 41 characters followed by an ellipsis when needed. Hover over an entry to see its full title in a tooltip. Each window row has an app icon, with image visibility explicitly enabled on macOS 27. Recently minimized windows appear first.
+The dropdown uses a native macOS menu, including the system glass material, corner treatment, spacing, selection highlight, and separator above Quit. It is at least 360 points wide and centered horizontally on the click position, with its top edge below the menu bar from the moment it opens. Near a display edge, its position adjusts to keep it visible. The material follows the macOS version, appearance, and accessibility settings. Titles show their first 41 characters followed by an ellipsis when needed. Hover over an entry to see its full title in a tooltip. Each window row has an app icon, with image visibility explicitly enabled on macOS 27. Windows appear in alphabetical order by title.
 
 Ordinary left-clicks and drags pass through unchanged. Control-click also supports dragging into the list and releasing to select a window. You can release Control after starting the gesture. Double-click activation is not enabled. With an automatically hidden menu bar, reveal the bar first. On macOS 13 and later, the app registers itself to launch at login and checks the resulting status. If approval is needed or registration fails, it shows a setup window linking to Login Items. Keep the app in Applications and open it once after installing. On macOS 12, add it manually in System Preferences → Users & Groups → Login Items. Launch at login starts the app after you sign in, not before login.
 
 ## Accessibility setup
 
-Without Accessibility access, the app shows a setup window with Open Accessibility Settings and Quit buttons. Enable Minimized Windows in System Settings. The app checks every two seconds and closes the setup window once menu-bar access works. If permission is revoked, the setup window returns. No menu-bar icon is added. Once access works, a one-time “Successfully enabled” window explains how to open the list. Choose Got it to dismiss it; it will not appear on subsequent launches.
+Open Accessibility Settings from the setup window and enable Minimized Windows. Return to the setup window and choose Try Again. A one-time confirmation explains how to open the list. If the gesture stops working after a permission change, reopen the app in Applications to check access again.
 
 ## Requirements
 
@@ -59,13 +61,17 @@ macOS requires Accessibility access for any app that reads window state from oth
 
 ## How it works
 
-The app uses the macOS Accessibility API (`AXMinimizedWindows` attribute) to query each running application for its minimized windows. It polls lightly in the background (every 2 seconds) to track the order in which windows were minimized. The app checks a GitHub-hosted update feed at launch and periodically while running. It does not send window titles or other window data.
+The app reads minimized windows once when you open the picker. It asks each regular application for its minimized windows and reads their titles. For apps that lack that list, it checks each window's minimized flag. Choosing a window uses Accessibility to restore and raise it.
+
+While the picker is closed, the app uses a single mouse-button event tap. It caches the trigger area until the display configuration changes. There is no timer for cursor position, window state, Accessibility permission, or login-item status. Sparkle checks the GitHub update feed at launch and periodically afterward. Window titles stay on your Mac.
 
 ## Updates
 
 Starting with version 1.14, double-click the running app in Applications to check for updates. If an update is available, choose Install Update, then Install and Relaunch when the download is ready. Sparkle downloads the update, verifies its Ed25519 signature, replaces the app, and reopens it. A manual check also reports when you are up to date or when the check fails. Automatic checks run at launch and periodically while the app is open.
 
 Version 1.13 and earlier need one final manual replacement to get this updater. Download the latest release, quit the old app, replace it in Applications, and open the new copy. Keep the app in Applications rather than running it from the download archive. macOS may request permission to replace the app or require Accessibility access again after an update.
+
+If both macOS accounts open the copy in `/Applications`, installing the update once replaces the app for both. If the other account already has it running, quit and reopen it there to load the new version. Copies installed in separate home folders update independently. Each account manages its own launch-at-login setting.
 
 The current download is for Apple silicon Macs. The app is ad-hoc signed and is not Apple-notarized. Update archives have separate Ed25519 signatures that Sparkle verifies before extraction. The private signing key stays in the release machine's Keychain, outside this repository.
 
@@ -77,9 +83,7 @@ Commit and push the source changes. Publish a stable GitHub Release with a match
 
 ## Verification
 
-The app builds locally and passes code-signature verification. Native fixture tests exercise an AppKit menu tracking session, action dispatch, and cancellation. They also check icons, separators, title limits, the initial native menu frame below the menu bar, horizontal centering and edge clamping, explicit icon visibility, click and held-drag opening, held release selection and cancellation, left-button passthrough, empty-list behavior, and menu-bar boundary geometry. A screenshot of the new native menu could not be captured in the development session; its appearance still needs a visual check on the target Mac. Live event interception and restoration still need testing in a logged-in macOS session with Accessibility access for this build, including on a notched MacBook.
-
-The Control-click gesture checks pass, including releasing Control before the mouse button and ignoring releases from the other button. In the latest development run, the full native fixture suite stopped at the menu-position assertion. The unchanged version failed the same assertion, so full UI verification remains incomplete.
+The native fixture sends a quick top-edge Control-click, drag and release through the gesture handler, then sends pointer motion while the AppKit menu is tracking. It checks that the menu stays open, that selection and cancellation work, and that the menu content sits below the bar. The suite also covers physical trigger width, display offsets, ordinary click passthrough, deliberate held gestures, empty lists, and setup windows. Physical notch behavior and cross-app restoration still need a check on a MacBook with Accessibility enabled.
 
 The updater integration test uses disposable app bundles and a local HTTP feed. It verifies no-update handling, dismissal, rejection of a tampered archive, and a complete signed download, replacement, and relaunch. Run it on the release Mac with `python3 Tests/Updater/run.py`; it requires the signing key in Keychain and does not touch the installed app.
 
@@ -87,14 +91,14 @@ Run the menu fixture tests with `bash Tests/run.sh`. They briefly display a nati
 
 Check these cases when testing a new build:
 
-- Minimize two windows, right-click the menu bar, then click each entry in turn. Only the chosen window should restore and activate.
+- Minimize two windows, right-click the center of the menu bar, then click each entry in turn. Only the chosen window should restore and activate.
 - Try both right-click and Control-click once and release. The list should stay open until you choose a window, click outside, or press Escape.
 - Hold the right button, slide into the menu, and release over a window. Repeat with Control and the left button, including releasing Control before the mouse button. Also check releasing outside the list.
 - Cancel with Escape and by clicking outside the menu. Neither should restore a window.
 - Test the empty list, ordinary desktop clicks, and right-clicks. Check that left-clicks and drags on app menus and status icons retain their normal behavior and do not open the window list.
-- Check placement beneath the cursor and near both horizontal edges of each display.
+- Check placement beneath the cursor. Secondary clicks outside the center area should reach the app underneath.
 - Test each connected display, including one above or to the left of the main display, and a revealed auto-hidden menu bar.
-- Revoke and restore Accessibility access. The setup window should appear and then disappear without restarting the app.
+- Revoke Accessibility access and reopen the app. Restore access in Settings and choose Try Again.
 
 ## License
 

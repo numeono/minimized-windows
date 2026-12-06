@@ -2,10 +2,6 @@ import Cocoa
 import ServiceManagement
 import Sparkle
 
-// MARK: - Minimization timestamps
-
-var minimizeTimestamps: [CGWindowID: Date] = [:]
-
 // MARK: - App Delegate
 
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -19,52 +15,58 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var alertHasAccessibility: Bool?
     private let gesture = MenuBarGesture()
     private let windowPicker = WindowPicker()
-    private var pollTimer: Timer?
+    private var updateSessionObserver: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         gesture.onOpen = { [weak self] point in self?.showWindowMenu(at: point) }
         gesture.onHeldRelease = { [weak self] in self?.windowPicker.releaseHeldGesture() }
-        updateGestureAvailability()
+        registerLoginItem()
+        if pendingLoginMessage != nil {
+            updateSessionObserver = updates.updater.observe(\.sessionInProgress, options: [.new]) { [weak self] _, change in
+                if change.newValue == false {
+                    DispatchQueue.main.async { self?.showLoginNoticeIfReady() }
+                }
+            }
+        }
         updates.startUpdater()
         if updates.updater.automaticallyChecksForUpdates {
             updates.updater.checkForUpdatesInBackground()
         }
 
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            self?.recordNewlyMinimized()
-            self?.updateGestureAvailability()
-            self?.showLoginNoticeIfReady()
-        }
-        recordNewlyMinimized()
-        registerLoginItem()
+        updateGestureAvailability()
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        gesture.refreshTriggerRegions()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         gesture.stop()
         windowPicker.dismiss()
-        pollTimer?.invalidate()
+        updateSessionObserver?.invalidate()
     }
 
-    private func updateGestureAvailability() {
-        if !AXIsProcessTrusted() {
-            gesture.stop()
-            windowPicker.dismiss()
-        }
-        if gesture.start() {
+    @objc private func updateGestureAvailability() {
+        let trusted = AXIsProcessTrusted()
+        if trusted && gesture.start() {
             accessAlert?.window.orderOut(nil)
             accessAlert = nil
             alertHasAccessibility = nil
             showEnabledNoticeIfNeeded()
+            showLoginNoticeIfReady()
         } else {
+            gesture.stop()
+            windowPicker.dismiss()
             enabledAlert?.window.orderOut(nil)
             enabledAlert = nil
-            showAccessSetup()
+            showAccessSetup(trusted: trusted)
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Sparkle also brings an existing download/install window back to the front.
         windowPicker.dismiss()
+        updateGestureAvailability()
         updates.checkForUpdates(nil)
         return false
     }
@@ -84,17 +86,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         enabledAlert?.window.orderOut(nil)
         enabledAlert = nil
         UserDefaults.standard.set(true, forKey: enabledNoticeKey)
+        showLoginNoticeIfReady()
     }
 
-    private func showAccessSetup() {
-        let trusted = AXIsProcessTrusted()
+    private func showAccessSetup(trusted: Bool) {
         guard accessAlert == nil || alertHasAccessibility != trusted else { return }
         accessAlert?.window.orderOut(nil)
         let alert = makeAccessSetupAlert(trusted: trusted)
         let settings = alert.buttons[0]
         settings.target = self
         settings.action = #selector(openAccessibilitySettings)
-        let quit = alert.buttons[1]
+        let retry = alert.buttons[1]
+        retry.target = self
+        retry.action = #selector(updateGestureAvailability)
+        let quit = alert.buttons[2]
         quit.target = NSApp
         quit.action = #selector(NSApplication.terminate(_:))
         accessAlert = alert
@@ -110,35 +115,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showWindowMenu(at point: CGPoint) {
-        guard let primary = NSScreen.screens.first else { return }
-        let location = NSPoint(x: point.x, y: primary.frame.maxY - point.y)
-        guard let screen = NSScreen.screens.first(where: {
-            location.x >= $0.frame.minX && location.x < $0.frame.maxX &&
-            location.y >= $0.frame.minY && location.y <= $0.frame.maxY
+        guard AXIsProcessTrusted() else {
+            updateGestureAvailability()
+            return
+        }
+        let screens = NSScreen.screens
+        guard let primary = screens.first, let screen = screens.first(where: {
+            CGRect(x: $0.frame.minX, y: primary.frame.maxY - $0.frame.maxY,
+                   width: $0.frame.width, height: $0.frame.height).contains(point)
         }) else { return }
-        recordNewlyMinimized()
+        let location = NSPoint(x: point.x, y: primary.frame.maxY - point.y)
         windowPicker.show(windows: getMinimizedWindows(), on: screen, at: location) { [weak self] info in
             self?.restoreWindow(info)
         }
-    }
-
-    private func recordNewlyMinimized() {
-        var seen = Set<CGWindowID>()
-        forEachMinimizedWindow { _, axWindow in
-            var cgWID = CGWindowID(0)
-            guard _AXUIElementGetWindow(axWindow, &cgWID) == .success else { return }
-            seen.insert(cgWID)
-            if minimizeTimestamps[cgWID] == nil {
-                minimizeTimestamps[cgWID] = Date()
-            }
-        }
-        minimizeTimestamps = minimizeTimestamps.filter { seen.contains($0.key) }
+        showLoginNoticeIfReady()
     }
 
     private func restoreWindow(_ info: WindowInfo) {
         guard AXUIElementSetAttributeValue(info.axWindow, kAXMinimizedAttribute as CFString, false as CFTypeRef) == .success else { return }
         AXUIElementPerformAction(info.axWindow, kAXRaiseAction as CFString)
-        minimizeTimestamps.removeValue(forKey: info.cgWindowID)
         NSRunningApplication(processIdentifier: info.pid)?.activate()
     }
 
@@ -171,8 +166,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showLoginNoticeIfReady() {
+        guard pendingLoginMessage != nil || loginAlert != nil else { return }
         if #available(macOS 13.0, *), SMAppService.mainApp.status == .enabled {
             pendingLoginMessage = nil
+            updateSessionObserver = nil
             loginAlert?.window.orderOut(nil)
             loginAlert = nil
             return
@@ -180,6 +177,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard let message = pendingLoginMessage, loginAlert == nil, accessAlert == nil,
               enabledAlert == nil, !updates.updater.sessionInProgress, windowPicker.menu == nil else { return }
         pendingLoginMessage = nil
+        updateSessionObserver = nil
         let alert = makeLoginAlert(message: message)
         alert.buttons[0].target = self
         alert.buttons[0].action = #selector(openLoginSettings)
@@ -194,6 +192,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openLoginSettings() {
         if #available(macOS 13.0, *) {
             SMAppService.openSystemSettingsLoginItems()
+            dismissLoginNotice()
         } else {
             NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Preferences.app"))
         }
@@ -210,74 +209,45 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct WindowInfo {
     let pid: pid_t
-    let cgWindowID: CGWindowID
     let axWindow: AXUIElement
     let title: String
     let appIcon: NSImage?
-    let minimizedAt: Date
 }
 
 // MARK: - Window detection
-// Uses kAXMinimizedWindowsAttribute — the dedicated attribute for minimized windows.
-// On modern macOS, minimized windows are removed from kAXWindowsAttribute,
-// which is why checking kAXMinimizedAttribute on each window always returned false.
-
-func forEachMinimizedWindow(_ body: (NSRunningApplication, AXUIElement) -> Void) {
-    let apps = NSWorkspace.shared.runningApplications.filter {
-        $0.activationPolicy == .regular && !$0.isTerminated
+private func minimizedWindows(of app: AXUIElement) -> [AXUIElement] {
+    var value: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, "AXMinimizedWindows" as CFString, &value) == .success,
+       let minimized = value as? [AXUIElement] {
+        return minimized
     }
 
-    for app in apps {
-        let axApp = AXUIElementCreateApplication(app.processIdentifier)
-
-        // Primary: kAXMinimizedWindowsAttribute — specifically lists minimized windows
-        var minWinsRef: CFTypeRef?
-        let minResult = AXUIElementCopyAttributeValue(axApp, "AXMinimizedWindows" as CFString, &minWinsRef)
-
-        if minResult == .success, let minWindows = minWinsRef as? [AXUIElement], !minWindows.isEmpty {
-            for axWindow in minWindows {
-                var titleRef: CFTypeRef?
-                AXUIElementCopyAttributeValue(axWindow, kAXTitleAttribute as CFString, &titleRef)
-                body(app, axWindow)
-            }
-            continue
-        }
-
-        // Fallback: scan kAXWindowsAttribute and check kAXMinimizedAttribute on each
-        var windowsRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-              let axWindows = windowsRef as? [AXUIElement] else { continue }
-
-        for axWindow in axWindows {
-            var minRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(axWindow, kAXMinimizedAttribute as CFString, &minRef) == .success,
-                  let isMin = minRef as? Bool, isMin else { continue }
-            var titleRef: CFTypeRef?
-            AXUIElementCopyAttributeValue(axWindow, kAXTitleAttribute as CFString, &titleRef)
-            body(app, axWindow)
-        }
+    // Apps without the dedicated list expose the minimized flag on individual windows.
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+          let windows = value as? [AXUIElement] else { return [] }
+    return windows.filter { window in
+        var flag: CFTypeRef?
+        return AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &flag) == .success
+            && (flag as? Bool) == true
     }
 }
 
 func getMinimizedWindows() -> [WindowInfo] {
     var result: [WindowInfo] = []
-    forEachMinimizedWindow { app, axWindow in
-        var cgWID = CGWindowID(0)
-        _ = _AXUIElementGetWindow(axWindow, &cgWID)
-        var titleRef: CFTypeRef?
-        AXUIElementCopyAttributeValue(axWindow, kAXTitleAttribute as CFString, &titleRef)
-        let title = (titleRef as? String) ?? ""
-        let display = title.isEmpty ? (app.localizedName ?? "Untitled") : title
-        result.append(WindowInfo(
-            pid: app.processIdentifier,
-            cgWindowID: cgWID,
-            axWindow: axWindow,
-            title: display,
-            appIcon: app.icon,
-            minimizedAt: minimizeTimestamps[cgWID] ?? Date.distantPast
-        ))
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated {
+        let windows = minimizedWindows(of: AXUIElementCreateApplication(app.processIdentifier))
+        guard !windows.isEmpty else { continue }
+        let icon = app.icon
+        for window in windows {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &value)
+            let title = (value as? String) ?? ""
+            result.append(WindowInfo(pid: app.processIdentifier, axWindow: window,
+                                     title: title.isEmpty ? (app.localizedName ?? "Untitled") : title,
+                                     appIcon: icon))
+        }
     }
-    return result.sorted { $0.minimizedAt > $1.minimizedAt }
+    return result.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
 }
 
 /// NSAlert normally lays out during modal presentation. This setup window is
@@ -286,11 +256,12 @@ func makeAccessSetupAlert(trusted: Bool) -> NSAlert {
     let alert = NSAlert()
     alert.messageText = trusted ? "Menu-bar access could not start" : "Allow Accessibility access"
     alert.informativeText = trusted
-        ? "Minimized Windows cannot listen for menu-bar clicks yet. It will keep retrying. If this continues, quit and reopen the app."
-        : "Open System Settings → Privacy & Security → Accessibility and enable Minimized Windows. If it is missing, use the + button to add this app. This window closes automatically when access is ready."
+        ? "Minimized Windows cannot listen for menu-bar clicks yet. Choose Try Again. If this continues, quit and reopen the app."
+        : "Open System Settings → Privacy & Security → Accessibility and enable Minimized Windows. If it is missing, use the + button to add this app. Then return here and choose Try Again."
     alert.showsHelp = false
     alert.showsSuppressionButton = false
     alert.addButton(withTitle: "Open Accessibility Settings")
+    alert.addButton(withTitle: "Try Again")
     alert.addButton(withTitle: "Quit")
     alert.layout()
     return alert
