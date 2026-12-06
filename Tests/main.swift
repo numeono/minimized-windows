@@ -4,35 +4,33 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let screen = NSScreen.screens.first!
 let picker = WindowPicker()
-let fixture = WindowInfo(pid: getpid(),
+let fixture = WindowInfo(pid: getpid(), applicationID: "notes", applicationName: "Notes", minimizeSequence: 2,
     axWindow: AXUIElementCreateApplication(getpid()),
     title: "Design notes — macOS menu appearance and window selection behavior",
     appIcon: NSWorkspace.shared.icon(forFile: "/System/Applications/TextEdit.app"))
 let menu = picker.makeMenu(windows: [fixture])
-assert(menu.items.count == 3)
-assert(menu.items[0].image?.size == NSSize(width: 16, height: 16))
-assert(menu.items[0].title == String(fixture.title.prefix(41)) + "…")
-assert(menu.items[0].toolTip == fixture.title)
-assert(menu.items[1].isSeparatorItem)
-assert(menu.items[2].title == "Quit")
+assert(menu.items.count == 4)
+assert(menu.items[0].title == "Notes" && !menu.items[0].isEnabled)
+assert(menu.items[1].image?.size == NSSize(width: 16, height: 16))
+assert(menu.items[1].title == String(fixture.title.prefix(41)) + "…")
+assert(menu.items[1].toolTip == fixture.title)
+assert(menu.items[2].isSeparatorItem)
+assert(menu.items[3].title == "Quit")
 assert(menu.size.width >= 360)
+if #available(macOS 14, *) { assert(menu.items[0].isSectionHeader) }
+if #available(macOS 27, *) { assert(menu.items[1].preferredImageVisibility == .visible) }
+func row(_ app: String, _ title: String, _ rank: UInt64) -> WindowInfo {
+    WindowInfo(pid: getpid(), applicationID: app, applicationName: app, minimizeSequence: rank,
+               axWindow: fixture.axWindow, title: title, appIcon: nil)
+}
+let grouped = picker.makeMenu(windows: [row("TextEdit", "A", 6), row("Notes", "A", 0),
+                                        row("Notes", "Z", 8), row("TextEdit", "B", 7), row("Notes", "B", 0)])
+assert(grouped.items.map(\.title) == ["Notes", "Z", "A", "B", "TextEdit", "B", "A", "", "Quit"])
 let click = NSPoint(x: screen.frame.midX + 50, y: screen.frame.maxY - 10)
-let origin = picker.menuOrigin(size: menu.size, screen: screen, point: click)
-assert(abs(origin.x + menu.size.width / 2 - click.x) < 0.1)
+let origin = picker.menuOrigin(size: menu.size, screen: screen)
+assert(abs(origin.x + menu.size.width / 2 - screen.frame.midX) < 0.1)
 let barBottom = screen.frame.maxY - menuBarHeight(screen)
-assert(abs(origin.y - (barBottom - 8)) < 0.1)
-for clickY in [screen.frame.maxY, screen.frame.maxY - 1, barBottom + 1] {
-    let anchor = picker.menuOrigin(size: menu.size, screen: screen,
-                                  point: NSPoint(x: click.x, y: clickY))
-    assert(anchor.y == barBottom - 8, "All menu-bar click heights must open below the bar")
-}
-if #available(macOS 27.0, *) {
-    assert(menu.items[0].preferredImageVisibility == .visible)
-}
-let left = picker.menuOrigin(size: menu.size, screen: screen, point: NSPoint(x: screen.frame.minX, y: click.y))
-let right = picker.menuOrigin(size: menu.size, screen: screen, point: NSPoint(x: screen.frame.maxX, y: click.y))
-assert(left.x >= screen.frame.minX)
-assert(right.x + menu.size.width <= screen.frame.maxX)
+assert(origin.y == barBottom - 8)
 let emptyMenu = picker.makeMenu(windows: [])
 assert(emptyMenu.items[0].title == "No minimized windows")
 assert(!emptyMenu.items[0].isEnabled)
@@ -87,22 +85,22 @@ for (button, drag, up) in [(CGEventType.leftMouseDown, CGEventType.leftMouseDrag
 }
 for frame in [CGRect(x: -1920, y: 900, width: 1920, height: 1080),
               CGRect(x: 0, y: 0, width: 1920, height: 1080)] {
-    let zone = menuBarTrigger(frame: frame, primaryTop: 1080, height: 32, widthMM: 600)
+    let zone = menuBarTrigger(frame: frame, primaryTop: 1080, height: 32)
     let top = 1080 - frame.maxY
-    assert(zone.width == 480)
+    assert(zone.width == 640)
     for y in [top, top + 1, top + 31] {
-        for dx in [-239, 0, 239] {
+        for dx in [-319, 0, 319] {
             assert(zone.contains(CGPoint(x: frame.midX + CGFloat(dx), y: y)))
         }
     }
-    for dx in [-241, 241] { assert(!zone.contains(CGPoint(x: frame.midX + CGFloat(dx), y: top))) }
+    for dx in [-321, 321] { assert(!zone.contains(CGPoint(x: frame.midX + CGFloat(dx), y: top))) }
     assert(!zone.contains(CGPoint(x: frame.midX, y: top - 1)))
     assert(!zone.contains(CGPoint(x: frame.midX, y: top + 32)))
 }
-let virtual = CGRect(x: 0, y: 0, width: 1000, height: 800)
-assert(menuBarTrigger(frame: virtual, primaryTop: 800, height: 24, widthMM: 0).width == 400)
-assert(menuBarTrigger(frame: virtual, primaryTop: 800, height: 24, widthMM: 1).width == 500)
-print("PASS: top-edge quick Control-click with immediate movement, deliberate held drag, per-display physical trigger")
+let screenshot = CGRect(x: 0, y: 0, width: 2000, height: 1250)
+let band = menuBarTrigger(frame: screenshot, primaryTop: 1250, height: 40)
+assert(abs(band.minX - 654) < 15 && abs(band.maxX - 1338) < 15)
+print("PASS: top-edge Control-click and middle-third trigger on offset displays and screenshot dimensions")
 assert(shortenedWindowTitle("Short title") == "Short title")
 
 // Exercise a real AppKit tracking session, its action, and its cancellation.
@@ -118,14 +116,14 @@ let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
     guard let displayedMenu else { fatalError("Could not find the visible menu content") }
     assert(displayedMenu.maxY <= barBottom,
            "The native menu must start below the menu bar without pointer movement")
-    assert(abs(displayedMenu.midX - click.x) <= 1,
-           "The actual menu frame must remain horizontally centered on the click")
-    picker.menu?.performActionForItem(at: 0)
+    assert(abs(displayedMenu.midX - screen.frame.midX) <= 1,
+           "The actual menu frame must remain horizontally centered on the display")
+    picker.menu?.performActionForItem(at: 1)
     picker.dismiss()
 }
 RunLoop.main.add(timer, forMode: .common)
 RunLoop.main.add(timer, forMode: .eventTracking)
-picker.show(windows: [fixture], on: screen, at: click) { selected.append($0.pid) }
+picker.show(windows: [fixture], on: screen) { selected.append($0.pid) }
 assert(timerFired && selected == [getpid()])
 assert(picker.menu == nil)
 // Drive the production event handler without installing a global tap on the test Mac.
@@ -139,11 +137,25 @@ func sendGesture(_ type: CGEventType, at point: CGPoint, time: UInt64, flags: CG
     return gesture.process(type, event: event) == nil
 }
 
+for x in [screen.frame.minX + screen.frame.width / 3 - 1,
+          screen.frame.maxX - screen.frame.width / 3 + 1] {
+    let side = CGPoint(x: x, y: 0)
+    assert(!sendGesture(.rightMouseDown, at: side, time: 1))
+    assert(!sendGesture(.rightMouseUp, at: side, time: 2))
+    assert(!sendGesture(.leftMouseDown, at: side, time: 3, flags: .maskControl))
+    assert(!sendGesture(.leftMouseUp, at: side, time: 4))
+}
 var stayedOpen = false
 gesture.onHeldRelease = { fatalError("A quick Control-click generated a held release") }
 gesture.onOpen = { down in
     assert(down == topCenter)
     let motionTimer = Timer(timeInterval: 0.05, repeats: false) { _ in
+        let outside = CGPoint(x: screen.frame.minX + 5, y: 1)
+        assert(sendGesture(.rightMouseDown, at: topCenter, time: 85_000_000))
+        assert(sendGesture(.rightMouseDragged, at: outside, time: 90_000_000))
+        assert(sendGesture(.rightMouseUp, at: outside, time: 91_000_000))
+        assert(sendGesture(.leftMouseDown, at: outside, time: 95_000_000, flags: .maskControl))
+        assert(sendGesture(.leftMouseUp, at: outside, time: 99_000_000))
         let motion = NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: click.x, y: click.y - 50),
                                         modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                         windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
@@ -155,7 +167,7 @@ gesture.onOpen = { down in
     }
     RunLoop.main.add(motionTimer, forMode: .eventTracking)
     RunLoop.main.add(checkTimer, forMode: .eventTracking)
-    picker.show(windows: [fixture], on: screen, at: NSPoint(x: down.x, y: screen.frame.maxY - down.y)) { _ in
+    picker.show(windows: [fixture], on: screen) { _ in
         fatalError("Pointer motion selected a window")
     }
 }
@@ -165,6 +177,9 @@ let moved = CGPoint(x: topCenter.x + 18, y: 24)
 assert(sendGesture(.leftMouseDragged, at: moved, time: 40_000_000))
 assert(sendGesture(.leftMouseUp, at: moved, time: 60_000_000))
 assert(!sendGesture(.mouseMoved, at: moved, time: 65_000_000))
+assert(sendGesture(.rightMouseDown, at: topCenter, time: 70_000_000))
+assert(sendGesture(.rightMouseUp, at: topCenter, time: 75_000_000))
+
 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
 assert(stayedOpen, "Moving immediately after a top-edge click must leave the menu open")
 print("PASS: quick Control-click at the topmost pixel stays open through pointer motion in native tracking")
@@ -173,13 +188,13 @@ print("PASS: quick Control-click at the topmost pixel stays open through pointer
 var heldReleases = 0
 gesture.onHeldRelease = {
     heldReleases += 1
-    picker.releaseHeldGesture()
+    return picker.releaseHeldGesture()
 }
 gesture.onOpen = { _ in
-    let timeout = Timer(timeInterval: 1, repeats: false) { _ in picker.dismiss() }
+    let timeout = Timer(timeInterval: 1, repeats: false) { _ in fatalError("Held release left the menu open") }
     RunLoop.main.add(timeout, forMode: .eventTracking)
     defer { timeout.invalidate() }
-    picker.show(windows: [], on: screen, at: click) { _ in fatalError("Empty list selected a window") }
+    picker.show(windows: [], on: screen) { _ in fatalError("Empty list selected a window") }
 }
 assert(sendGesture(.leftMouseDown, at: topCenter, time: 1, flags: .maskControl))
 assert(sendGesture(.leftMouseDragged, at: moved, time: 300_000_000))
@@ -189,8 +204,8 @@ assert(heldReleases == 1 && picker.menu == nil)
 let cancelTimer = Timer(timeInterval: 0.1, repeats: false) { _ in picker.dismiss() }
 RunLoop.main.add(cancelTimer, forMode: .common)
 RunLoop.main.add(cancelTimer, forMode: .eventTracking)
-picker.show(windows: [fixture], on: screen, at: click) { _ in fatalError("Cancellation selected a window") }
-print("PASS: native menu tracking/action/cancellation, icons, separators, prefix titles, initial native frame below menu bar, cursor-centered anchor, explicit icon visibility, right-click opening, left-button passthrough, empty list, full-height boundaries")
+picker.show(windows: [fixture], on: screen) { _ in fatalError("Cancellation selected a window") }
+print("PASS: native menu tracking/action/cancellation, icons, separators, prefix titles, initial native frame below menu bar, display-centered anchor, explicit icon visibility, right-click opening, left-button passthrough, empty list, full-height boundaries")
 
 // Catch the unlaid-out NSAlert template that previously exposed blank controls.
 func descendants(_ view: NSView) -> [NSView] {
@@ -225,18 +240,33 @@ assert(enabledInfo.bounds.height >= enabledInfo.cell!.cellSize(forBounds:
     NSRect(x: 0, y: 0, width: enabledInfo.bounds.width, height: 1000)).height - 1)
 print("PASS: enabled notice has one button and complete right-click instructions")
 
-let heldTimer = Timer(timeInterval: 0.1, repeats: false) { _ in
-    RunLoop.main.perform(inModes: [.eventTracking, .common]) {
-        picker.completeHeldSelection(picker.menu?.items[0])
-    }
+// Let AppKit highlight an actual row, then confirm through the held-release path.
+let highlightTimer = Timer(timeInterval: 0.1, repeats: false) { _ in
+    let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+    let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,
+                               context: nil, characters: down, charactersIgnoringModifiers: down,
+                               isARepeat: false, keyCode: 125)!
+    NSApp.postEvent(key, atStart: true)
 }
-RunLoop.main.add(heldTimer, forMode: .eventTracking)
-picker.show(windows: [fixture], on: screen, at: click) { selected.append($0.pid) }
-assert(selected == [getpid(), getpid()], "Held release must dispatch exactly one window action")
-let outsideTimer = Timer(timeInterval: 0.1, repeats: false) { _ in picker.completeHeldSelection(nil) }
+var heldReleaseTime: TimeInterval = 0
+let heldTimer = Timer(timeInterval: 0.25, repeats: false) { _ in
+    assert(picker.menu?.highlightedItem?.representedObject is WindowInfo, "AppKit must highlight a window")
+    heldReleaseTime = ProcessInfo.processInfo.systemUptime
+    picker.releaseHeldGesture()
+}
+let watchdog = Timer(timeInterval: 2, repeats: false) { _ in picker.dismiss() }
+for timer in [highlightTimer, heldTimer, watchdog] { RunLoop.main.add(timer, forMode: .eventTracking) }
+picker.show(windows: [fixture], on: screen) {
+    print("Native held selection dispatched", Int((ProcessInfo.processInfo.systemUptime - heldReleaseTime) * 1000), "ms after release")
+    selected.append($0.pid)
+}
+watchdog.invalidate()
+assert(selected == [getpid(), getpid()], "Native confirmation must dispatch exactly one action")
+let outsideTimer = Timer(timeInterval: 0.1, repeats: false) { _ in picker.releaseHeldGesture() }
 RunLoop.main.add(outsideTimer, forMode: .eventTracking)
-picker.show(windows: [fixture], on: screen, at: click) { _ in fatalError("Outside release selected a window") }
-print("PASS: held selection/cancellation")
+picker.show(windows: [fixture], on: screen) { _ in fatalError("Outside release selected a window") }
+print("PASS: native highlighted-row confirmation and empty release cancellation")
 
 let loginAlert = makeLoginAlert(message: "Enable Minimized Windows in System Settings → General → Login Items so it opens automatically when you log in.")
 assert(loginAlert.buttons.map(\.title) == ["Open Login Items", "Later"])

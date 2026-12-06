@@ -13,13 +13,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var enabledAlert: NSAlert?
     private let enabledNoticeKey = "hasAcknowledgedMenuBarSetup"
     private var alertHasAccessibility: Bool?
+    private let minimizeHistory = MinimizeHistory()
     private let gesture = MenuBarGesture()
     private let windowPicker = WindowPicker()
+    private var pendingPicker: UUID?
+    private var windowScan: Task<[WindowInfo], Never>?
     private var updateSessionObserver: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        gesture.onOpen = { [weak self] point in self?.showWindowMenu(at: point) }
-        gesture.onHeldRelease = { [weak self] in self?.windowPicker.releaseHeldGesture() }
+        gesture.onOpen = { [weak self] point in await self?.showWindowMenu(at: point) }
+        gesture.onHeldRelease = { [weak self] in
+            self?.pendingPicker = nil
+            return self?.windowPicker.releaseHeldGesture() ?? false
+        }
         registerLoginItem()
         if pendingLoginMessage != nil {
             updateSessionObserver = updates.updater.observe(\.sessionInProgress, options: [.new]) { [weak self] _, change in
@@ -42,6 +48,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         gesture.stop()
+        minimizeHistory.stop()
         windowPicker.dismiss()
         updateSessionObserver?.invalidate()
     }
@@ -49,6 +56,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func updateGestureAvailability() {
         let trusted = AXIsProcessTrusted()
         if trusted && gesture.start() {
+            minimizeHistory.start()
             accessAlert?.window.orderOut(nil)
             accessAlert = nil
             alertHasAccessibility = nil
@@ -56,6 +64,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             showLoginNoticeIfReady()
         } else {
             gesture.stop()
+            minimizeHistory.stop()
             windowPicker.dismiss()
             enabledAlert?.window.orderOut(nil)
             enabledAlert = nil
@@ -65,6 +74,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Sparkle also brings an existing download/install window back to the front.
+        pendingPicker = nil
         windowPicker.dismiss()
         updateGestureAvailability()
         updates.checkForUpdates(nil)
@@ -114,21 +124,40 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    private func showWindowMenu(at point: CGPoint) {
+    @MainActor private func showWindowMenu(at point: CGPoint) async {
         guard AXIsProcessTrusted() else {
             updateGestureAvailability()
             return
+        }
+        // Keep the event tap responsive to a second click while other apps answer AX requests.
+        let request = UUID()
+        pendingPicker = request
+        var windows = await scanWindows()
+        guard pendingPicker == request else { return }
+        pendingPicker = nil
+        for i in windows.indices {
+            windows[i].minimizeSequence = minimizeHistory.rank(of: windows[i].axWindow, in: windows[i].pid)
         }
         let screens = NSScreen.screens
         guard let primary = screens.first, let screen = screens.first(where: {
             CGRect(x: $0.frame.minX, y: primary.frame.maxY - $0.frame.maxY,
                    width: $0.frame.width, height: $0.frame.height).contains(point)
         }) else { return }
-        let location = NSPoint(x: point.x, y: primary.frame.maxY - point.y)
-        windowPicker.show(windows: getMinimizedWindows(), on: screen, at: location) { [weak self] info in
+        windowPicker.show(windows: windows, on: screen) { [weak self] info in
             self?.restoreWindow(info)
         }
         showLoginNoticeIfReady()
+    }
+
+    @MainActor private func scanWindows() async -> [WindowInfo] {
+        // A canceled hold followed by another click can share an in-flight scan.
+        if let windowScan { return await windowScan.value }
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated }
+        let scan = Task.detached(priority: .userInitiated) { getMinimizedWindows(in: apps) }
+        windowScan = scan
+        let windows = await scan.value
+        windowScan = nil
+        return windows
     }
 
     private func restoreWindow(_ info: WindowInfo) {
@@ -209,6 +238,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct WindowInfo {
     let pid: pid_t
+    let applicationID: String
+    let applicationName: String
+    var minimizeSequence: UInt64
     let axWindow: AXUIElement
     let title: String
     let appIcon: NSImage?
@@ -232,22 +264,25 @@ private func minimizedWindows(of app: AXUIElement) -> [AXUIElement] {
     }
 }
 
-func getMinimizedWindows() -> [WindowInfo] {
+private func getMinimizedWindows(in apps: [NSRunningApplication]) -> [WindowInfo] {
     var result: [WindowInfo] = []
-    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated {
+    for app in apps {
         let windows = minimizedWindows(of: AXUIElementCreateApplication(app.processIdentifier))
         guard !windows.isEmpty else { continue }
         let icon = app.icon
+        let name = app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "Unknown app"
+        let id = app.bundleIdentifier ?? app.bundleURL?.path ?? "pid-\(app.processIdentifier)"
         for window in windows {
             var value: CFTypeRef?
             AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &value)
             let title = (value as? String) ?? ""
-            result.append(WindowInfo(pid: app.processIdentifier, axWindow: window,
+            result.append(WindowInfo(pid: app.processIdentifier, applicationID: id, applicationName: name,
+                                     minimizeSequence: 0, axWindow: window,
                                      title: title.isEmpty ? (app.localizedName ?? "Untitled") : title,
                                      appIcon: icon))
         }
     }
-    return result.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    return result
 }
 
 /// NSAlert normally lays out during modal presentation. This setup window is

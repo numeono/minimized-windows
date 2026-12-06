@@ -10,12 +10,12 @@ final class WindowPicker: NSObject {
     private(set) var menu: NSMenu?
     private var selection: ((WindowInfo) -> Void)?
 
-    func show(windows: [WindowInfo], on screen: NSScreen, at point: NSPoint, selection: @escaping (WindowInfo) -> Void) {
+    func show(windows: [WindowInfo], on screen: NSScreen, selection: @escaping (WindowInfo) -> Void) {
         dismiss()
         self.selection = selection
         let menu = makeMenu(windows: windows)
         self.menu = menu
-        menu.popUp(positioning: nil, at: menuOrigin(size: menu.size, screen: screen, point: point), in: nil)
+        menu.popUp(positioning: nil, at: menuOrigin(size: menu.size, screen: screen), in: nil)
         self.menu = nil
         self.selection = nil
     }
@@ -29,19 +29,39 @@ final class WindowPicker: NSObject {
             item.isEnabled = false
             menu.addItem(item)
         }
-        for window in windows {
-            let item = NSMenuItem(title: shortenedWindowTitle(window.title),
-                                  action: #selector(chooseWindow(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = window
-            item.toolTip = window.title
-            let icon = (window.appIcon ?? NSImage(named: NSImage.applicationIconName))?.copy() as? NSImage
-            icon?.size = NSSize(width: 16, height: 16)
-            item.image = icon
-            if #available(macOS 27.0, *) {
-                item.preferredImageVisibility = .visible
+        let groups = Dictionary(grouping: windows, by: \.applicationID)
+        let orderedGroups = groups.values.sorted { lhs, rhs in
+            let order = lhs[0].applicationName.localizedStandardCompare(rhs[0].applicationName)
+            return order == .orderedSame ? lhs[0].applicationID < rhs[0].applicationID : order == .orderedAscending
+        }
+        for group in orderedGroups {
+            let name = group[0].applicationName
+            let header: NSMenuItem
+            if #available(macOS 14, *) {
+                header = .sectionHeader(title: name)
+            } else {
+                header = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             }
-            menu.addItem(item)
+            header.isEnabled = false
+            menu.addItem(header)
+            let ordered = group.sorted {
+                if $0.minimizeSequence != $1.minimizeSequence { return $0.minimizeSequence > $1.minimizeSequence }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+            for window in ordered {
+                let item = NSMenuItem(title: shortenedWindowTitle(window.title),
+                                      action: #selector(chooseWindow(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = window
+                item.toolTip = window.title
+                let icon = (window.appIcon ?? NSImage(named: NSImage.applicationIconName))?.copy() as? NSImage
+                icon?.size = NSSize(width: 16, height: 16)
+                item.image = icon
+                if #available(macOS 27.0, *) {
+                    item.preferredImageVisibility = .visible
+                }
+                menu.addItem(item)
+            }
         }
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -50,15 +70,10 @@ final class WindowPicker: NSObject {
         return menu
     }
 
-    func menuOrigin(size: NSSize, screen: NSScreen, point: NSPoint) -> NSPoint {
-        // Center beneath the click, but keep the menu on the clicked display.
-        let x = min(max(point.x - size.width / 2, screen.frame.minX + 4),
-                    max(screen.frame.minX + 4, screen.frame.maxX - size.width - 4))
-        // popUp positions the content frame, not the outside of the glass.
-        // Leave room for the native menu's top inset so its border is below
-        // the menu bar immediately, even when the click is at the screen edge.
-        let contentTop = screen.frame.maxY - menuBarHeight(screen) - 8
-        return NSPoint(x: x, y: min(point.y - 4, contentTop))
+    func menuOrigin(size: NSSize, screen: NSScreen) -> NSPoint {
+        // Allow for the inset between the native menu content and its glass border.
+        NSPoint(x: screen.frame.midX - size.width / 2,
+                y: screen.frame.maxY - menuBarHeight(screen) - 8)
     }
 
     @objc private func chooseWindow(_ sender: NSMenuItem) {
@@ -66,17 +81,24 @@ final class WindowPicker: NSObject {
         selection?(window)
     }
 
-    func releaseHeldGesture() {
-        completeHeldSelection(menu?.highlightedItem)
-    }
-
-    func completeHeldSelection(_ item: NSMenuItem?) {
-        guard let menu = menu else { return }
-        if let item = item, item.isEnabled, !item.isSeparatorItem {
-            let index = menu.index(of: item)
-            if index >= 0 { menu.performActionForItem(at: index) }
+    @discardableResult
+    func releaseHeldGesture() -> Bool {
+        guard let menu else { return false }
+        guard let item = menu.highlightedItem, item.isEnabled, item.action != nil else {
+            menu.cancelTracking()
+            return true
         }
-        menu.cancelTracking()
+        // Return confirms the current highlight inside AppKit's tracking loop.
+        // AppKit draws its selection feedback and dispatches the action once.
+        if let confirm = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: 0, context: nil, characters: "\r",
+                                          charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            NSApp.postEvent(confirm, atStart: true)
+        } else {
+            menu.cancelTracking()
+        }
+        return true
     }
 
     func dismiss() { menu?.cancelTracking() }

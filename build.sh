@@ -18,6 +18,7 @@ ARCH="$(uname -m)"
 swiftc \
     -target "$ARCH-apple-macosx12.0" \
     "$SCRIPT_DIR/Sources/AppDelegate.swift" \
+    "$SCRIPT_DIR/Sources/MinimizeHistory.swift" \
     "$SCRIPT_DIR/Sources/MenuBarGesture.swift" \
     "$SCRIPT_DIR/Sources/WindowPicker.swift" \
     "$SCRIPT_DIR/Sources/main.swift" \

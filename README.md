@@ -16,13 +16,13 @@ Useful if you keep your Dock hidden or [**have your Dock disabled**](https://git
 
 ## Controls
 
-On each display, the trigger extends about 7.5 cm to either side of the menu bar's midpoint. It includes the topmost pixel. The app uses the display's reported physical width, defaults to 200 points on each side when that width is unavailable, and leaves the outer quarters of the display free.
+The middle third of each display's menu bar opens the picker, including the topmost pixel. Clicks in the outer thirds go to macOS. The picker always opens under the midpoint of the display you clicked.
 
-- Right-click or Control-click once to leave the list open. You can release Control or move the pointer immediately. Click a window to restore it, click outside to dismiss the list, or press Escape.
-- To select in one gesture, press in the same area, hold for at least 0.2 seconds, then drag down at least 8 points. Release over a window to restore it. Releasing without a highlighted item cancels.
+- Right-click or Control-click once to leave the list open. You can release Control or move the pointer immediately. A second right-click or Control-click leaves the picker open. Left-click a window to restore it, left-click outside to dismiss it, or press Escape.
+- To select in one gesture, press in the same area, hold for at least 0.2 seconds, then drag down at least 8 points. Release over a highlighted window. AppKit confirms the selection and restores the window. Releasing without a highlighted item cancels.
 - Choose Quit in the dropdown to stop the app.
 
-The dropdown uses a native macOS menu, including the system glass material, corner treatment, spacing, selection highlight, and separator above Quit. It is at least 360 points wide and centered horizontally on the click position, with its top edge below the menu bar from the moment it opens. Near a display edge, its position adjusts to keep it visible. The material follows the macOS version, appearance, and accessibility settings. Titles show their first 41 characters followed by an ellipsis when needed. Hover over an entry to see its full title in a tooltip. Each window row has an app icon, with image visibility explicitly enabled on macOS 27. Windows appear in alphabetical order by title.
+The dropdown uses a native macOS menu, including the system glass material, corner treatment, spacing, selection highlight, and separator above Quit. It is at least 360 points wide and sits just below the menu bar. The material follows the macOS version, appearance, and accessibility settings. Titles show their first 41 characters followed by an ellipsis when needed. Hover over an entry to see its full title in a tooltip. Each window row has an app icon, with image visibility explicitly enabled on macOS 27. Windows appear under app headings such as Notes and TextEdit. The headings are alphabetical. Within each app, the most recently minimized window comes first. Windows with no recorded minimize event follow in title order. This includes windows minimized before launch and apps that omit the notification.
 
 Ordinary left-clicks and drags pass through unchanged. Control-click also supports dragging into the list and releasing to select a window. You can release Control after starting the gesture. Double-click activation is not enabled. With an automatically hidden menu bar, reveal the bar first. On macOS 13 and later, the app registers itself to launch at login and checks the resulting status. If approval is needed or registration fails, it shows a setup window linking to Login Items. Keep the app in Applications and open it once after installing. On macOS 12, add it manually in System Preferences → Users & Groups → Login Items. Launch at login starts the app after you sign in, not before login.
 
@@ -63,7 +63,7 @@ macOS requires Accessibility access for any app that reads window state from oth
 
 The app reads minimized windows once when you open the picker. It asks each regular application for its minimized windows and reads their titles. For apps that lack that list, it checks each window's minimized flag. Choosing a window uses Accessibility to restore and raise it.
 
-While the picker is closed, the app uses a single mouse-button event tap. It caches the trigger area until the display configuration changes. There is no timer for cursor position, window state, Accessibility permission, or login-item status. Sparkle checks the GitHub update feed at launch and periodically afterward. Window titles stay on your Mac.
+A single mouse-button event tap handles the opening gesture and repeated clicks. To remember minimize order, the app subscribes to minimize and restore notifications once per regular app that supports them. Each subscription keeps up to 256 recent window identities and ends when that app quits. It caches the trigger area until the display configuration changes. There is no timer for cursor position, window state, Accessibility permission, or login-item status. Sparkle checks the GitHub update feed at launch and periodically afterward. Window titles stay on your Mac.
 
 ## Updates
 
@@ -83,7 +83,7 @@ Commit and push the source changes. Publish a stable GitHub Release with a match
 
 ## Verification
 
-The native fixture sends a quick top-edge Control-click, drag and release through the gesture handler, then sends pointer motion while the AppKit menu is tracking. It checks that the menu stays open, that selection and cancellation work, and that the menu content sits below the bar. The suite also covers physical trigger width, display offsets, ordinary click passthrough, deliberate held gestures, empty lists, and setup windows. Physical notch behavior and cross-app restoration still need a check on a MacBook with Accessibility enabled.
+The native fixture sends a quick top-edge Control-click, drag and release through the gesture handler, then sends pointer motion while the AppKit menu is tracking. It checks that the menu stays open, that selection and cancellation work, and that the menu content sits below the bar. The suite also covers middle-third boundaries, app headings, minimize order, repeated clicks and native selection feedback, display offsets, ordinary click passthrough, deliberate held gestures, empty lists, and setup windows. Physical notch behavior and cross-app restoration still need a check on a MacBook with Accessibility enabled.
 
 The updater integration test uses disposable app bundles and a local HTTP feed. It verifies no-update handling, dismissal, rejection of a tampered archive, and a complete signed download, replacement, and relaunch. Run it on the release Mac with `python3 Tests/Updater/run.py`; it requires the signing key in Keychain and does not touch the installed app.
 
@@ -96,7 +96,7 @@ Check these cases when testing a new build:
 - Hold the right button, slide into the menu, and release over a window. Repeat with Control and the left button, including releasing Control before the mouse button. Also check releasing outside the list.
 - Cancel with Escape and by clicking outside the menu. Neither should restore a window.
 - Test the empty list, ordinary desktop clicks, and right-clicks. Check that left-clicks and drags on app menus and status icons retain their normal behavior and do not open the window list.
-- Check placement beneath the cursor. Secondary clicks outside the center area should reach the app underneath.
+- Open from both ends of the middle third. The picker should stay centered on the display. With the picker closed, secondary clicks outside that band should reach the app underneath.
 - Test each connected display, including one above or to the left of the main display, and a revealed auto-hidden menu bar.
 - Revoke Accessibility access and reopen the app. Restore access in Settings and choose Try Again.
 

@@ -48,11 +48,13 @@ final class MenuBarGesture {
     private var source: CFRunLoopSource?
     private var interaction = MenuBarInteraction()
     private var triggerRegions: [CGRect] = []
+    private var ignoredRightPress = false
+    private var ignoredControlPress = false
     private var openingPoint = CGPoint.zero
     private var trackingSession: UUID?
     private var heldReleaseType: CGEventType?
-    var onHeldRelease: (() -> Void)?
-    var onOpen: ((CGPoint) -> Void)?
+    var onHeldRelease: (() -> Bool)?
+    var onOpen: (@MainActor (CGPoint) async -> Void)?
 
     @discardableResult
     func start() -> Bool {
@@ -85,8 +87,29 @@ final class MenuBarGesture {
     func process(_ type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             interaction.reset()
+            ignoredRightPress = false
+            ignoredControlPress = false
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return Unmanaged.passUnretained(event)
+        }
+        // Consume the complete repeated press, even if Escape closes the menu
+        // before its matching button-up or Control is released first.
+        switch type {
+        case .rightMouseDown:
+            ignoredRightPress = trackingSession != nil
+            if ignoredRightPress { return nil }
+        case .rightMouseDragged where ignoredRightPress: return nil
+        case .rightMouseUp where ignoredRightPress:
+            ignoredRightPress = false
+            return nil
+        case .leftMouseDown:
+            ignoredControlPress = trackingSession != nil && event.flags.contains(.maskControl)
+            if ignoredControlPress { return nil }
+        case .leftMouseDragged where ignoredControlPress: return nil
+        case .leftMouseUp where ignoredControlPress:
+            ignoredControlPress = false
+            return nil
+        default: break
         }
         // Native tracking handles motion and ordinary clicks. Only the
         // opening held gesture needs an explicit release action.
@@ -96,9 +119,9 @@ final class MenuBarGesture {
                 // The menu is running a nested tracking loop inside the
                 // main-queue open callback. Use that run loop rather than
                 // queueing behind the still-blocked main-queue callback.
-                RunLoop.main.perform(inModes: [.eventTracking]) {
+                RunLoop.main.perform(inModes: [.eventTracking, .common]) {
                     guard self.trackingSession == session else { return }
-                    self.onHeldRelease?()
+                    if self.onHeldRelease?() != true { self.trackingSession = nil }
                 }
                 return nil
             }
@@ -121,11 +144,15 @@ final class MenuBarGesture {
         case .open, .openHeld:
             heldReleaseType = interaction.heldReleaseType
             let point = openingPoint
-            trackingSession = UUID()
-            DispatchQueue.main.async {
-                self.onOpen?(point)
-                self.trackingSession = nil
-                self.heldReleaseType = nil
+            let session = UUID()
+            trackingSession = session
+            Task { @MainActor in
+                guard self.trackingSession == session else { return }
+                await self.onOpen?(point)
+                if self.trackingSession == session {
+                    self.trackingSession = nil
+                    self.heldReleaseType = nil
+                }
             }
         }
         return nil
@@ -143,10 +170,8 @@ final class MenuBarGesture {
         let screens = NSScreen.screens
         guard let primary = screens.first else { triggerRegions = []; return }
         triggerRegions = screens.map { screen in
-            let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-            let widthMM = id.map { CGDisplayScreenSize($0).width } ?? 0
             return menuBarTrigger(frame: screen.frame, primaryTop: primary.frame.maxY,
-                                  height: menuBarHeight(screen), widthMM: widthMM)
+                                  height: menuBarHeight(screen))
         }
     }
 
@@ -160,10 +185,8 @@ func menuBarHeight(_ screen: NSScreen) -> CGFloat {
 }
 
 /// Return a Quartz rectangle so y == 0 (the topmost pixel) belongs to the bar.
-func menuBarTrigger(frame: CGRect, primaryTop: CGFloat, height: CGFloat, widthMM: CGFloat) -> CGRect {
-    let fingerLength = widthMM.isFinite && widthMM > 0 ? 75 * frame.width / widthMM : 200
-    // Even a small or misreported virtual display should keep its outer quarters free.
-    let radius = min(fingerLength, frame.width / 4)
-    return CGRect(x: frame.midX - radius, y: primaryTop - frame.maxY,
-                  width: 2 * radius, height: height)
+func menuBarTrigger(frame: CGRect, primaryTop: CGFloat, height: CGFloat) -> CGRect {
+    let width = frame.width / 3
+    return CGRect(x: frame.midX - width / 2, y: primaryTop - frame.maxY,
+                  width: width, height: height)
 }
