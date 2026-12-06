@@ -40,6 +40,10 @@ fi
 mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 ditto "$SPARKLE_DIR/Sparkle.framework" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
 # Preserve Sparkle's upstream signatures, including its installer helpers.
-codesign --force --sign - "$APP_BUNDLE"
+if [[ -n "${MINIMIZED_WINDOWS_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --timestamp --sign "$MINIMIZED_WINDOWS_SIGN_IDENTITY" "$APP_BUNDLE"
+else
+    codesign --force --sign - "$APP_BUNDLE"
+fi
 echo "✅ Built: $APP_BUNDLE"
 echo "Install: mv \"$APP_BUNDLE\" /Applications/"

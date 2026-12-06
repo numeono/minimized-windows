@@ -5,6 +5,25 @@ func shortenedWindowTitle(_ title: String) -> String {
     return String(title.prefix(41)) + "…"
 }
 
+/// The native disabled title is very faint over dark menu material. A label
+/// keeps the heading noninteractive while following the system's primary text color.
+private final class AppHeadingView: NSView {
+    init(name: String) {
+        let label = NSTextField(labelWithString: name)
+        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        label.textColor = .labelColor
+        label.sizeToFit()
+        let inset: CGFloat = 14
+        super.init(frame: NSRect(x: 0, y: 0, width: label.frame.width + 2 * inset,
+                                 height: label.frame.height + 8))
+        label.setFrameOrigin(NSPoint(x: inset, y: 4))
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// AppKit supplies the menu material, corner treatment, typography, and tracking.
 final class WindowPicker: NSObject {
     private(set) var menu: NSMenu?
@@ -42,6 +61,7 @@ final class WindowPicker: NSObject {
             } else {
                 header = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             }
+            header.view = AppHeadingView(name: name)
             header.isEnabled = false
             menu.addItem(header)
             let ordered = group.sorted {

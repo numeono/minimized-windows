@@ -11,6 +11,10 @@ let fixture = WindowInfo(pid: getpid(), applicationID: "notes", applicationName:
 let menu = picker.makeMenu(windows: [fixture])
 assert(menu.items.count == 4)
 assert(menu.items[0].title == "Notes" && !menu.items[0].isEnabled)
+let headingView = menu.items[0].view!
+let headingLabel = headingView.subviews.compactMap { $0 as? NSTextField }.first!
+assert(headingLabel.stringValue == "Notes" && headingLabel.textColor == .labelColor)
+assert(headingView.hitTest(.zero) == nil)
 assert(menu.items[1].image?.size == NSSize(width: 16, height: 16))
 assert(menu.items[1].title == String(fixture.title.prefix(41)) + "…")
 assert(menu.items[1].toolTip == fixture.title)

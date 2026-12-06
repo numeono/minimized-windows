@@ -12,6 +12,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var accessAlert: NSAlert?
     private var enabledAlert: NSAlert?
     private let enabledNoticeKey = "hasAcknowledgedMenuBarSetup"
+    private var returningFromAccessSettings = false
     private var alertHasAccessibility: Bool?
     private let minimizeHistory = MinimizeHistory()
     private let gesture = MenuBarGesture()
@@ -72,6 +73,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard returningFromAccessSettings else { return }
+        returningFromAccessSettings = false
+        if accessAlert != nil { updateGestureAvailability() }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // Sparkle also brings an existing download/install window back to the front.
         pendingPicker = nil
@@ -121,7 +128,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openAccessibilitySettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(url)
+        returningFromAccessSettings = NSWorkspace.shared.open(url)
     }
 
     @MainActor private func showWindowMenu(at point: CGPoint) async {
@@ -153,7 +160,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // A canceled hold followed by another click can share an in-flight scan.
         if let windowScan { return await windowScan.value }
         let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated }
-        let scan = Task.detached(priority: .userInitiated) { getMinimizedWindows(in: apps) }
+        let scan = Task.detached(priority: .userInitiated) { await getMinimizedWindows(in: apps) }
         windowScan = scan
         let windows = await scan.value
         windowScan = nil
@@ -264,25 +271,36 @@ private func minimizedWindows(of app: AXUIElement) -> [AXUIElement] {
     }
 }
 
-private func getMinimizedWindows(in apps: [NSRunningApplication]) -> [WindowInfo] {
-    var result: [WindowInfo] = []
-    for app in apps {
-        let windows = minimizedWindows(of: AXUIElementCreateApplication(app.processIdentifier))
-        guard !windows.isEmpty else { continue }
-        let icon = app.icon
-        let name = app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "Unknown app"
-        let id = app.bundleIdentifier ?? app.bundleURL?.path ?? "pid-\(app.processIdentifier)"
-        for window in windows {
-            var value: CFTypeRef?
-            AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &value)
-            let title = (value as? String) ?? ""
-            result.append(WindowInfo(pid: app.processIdentifier, applicationID: id, applicationName: name,
-                                     minimizeSequence: 0, axWindow: window,
-                                     title: title.isEmpty ? (app.localizedName ?? "Untitled") : title,
-                                     appIcon: icon))
+// Query distinct processes concurrently. Each process still receives one scan per open.
+private func getMinimizedWindows(in apps: [NSRunningApplication]) async -> [WindowInfo] {
+    await withTaskGroup(of: [WindowInfo].self) { group in
+        var remaining = apps.makeIterator()
+        for _ in 0..<min(3, apps.count) {
+            if let app = remaining.next() { group.addTask { windowRows(for: app) } }
         }
+        var windows: [WindowInfo] = []
+        while let rows = await group.next() {
+            windows.append(contentsOf: rows)
+            if let app = remaining.next() { group.addTask { windowRows(for: app) } }
+        }
+        return windows
     }
-    return result
+}
+
+private func windowRows(for app: NSRunningApplication) -> [WindowInfo] {
+    let windows = minimizedWindows(of: AXUIElementCreateApplication(app.processIdentifier))
+    guard !windows.isEmpty else { return [] }
+    let icon = app.icon
+    let name = app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "Unknown app"
+    let id = app.bundleIdentifier ?? app.bundleURL?.path ?? "pid-\(app.processIdentifier)"
+    return windows.map { window in
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &value)
+        let title = (value as? String) ?? ""
+        return WindowInfo(pid: app.processIdentifier, applicationID: id, applicationName: name,
+                          minimizeSequence: 0, axWindow: window,
+                          title: title.isEmpty ? name : title, appIcon: icon)
+    }
 }
 
 /// NSAlert normally lays out during modal presentation. This setup window is
@@ -292,7 +310,7 @@ func makeAccessSetupAlert(trusted: Bool) -> NSAlert {
     alert.messageText = trusted ? "Menu-bar access could not start" : "Allow Accessibility access"
     alert.informativeText = trusted
         ? "Minimized Windows cannot listen for menu-bar clicks yet. Choose Try Again. If this continues, quit and reopen the app."
-        : "Open System Settings → Privacy & Security → Accessibility and enable Minimized Windows. If it is missing, use the + button to add this app. Then return here and choose Try Again."
+        : "Open System Settings → Privacy & Security → Accessibility and enable Minimized Windows. If it already appears enabled after an update, remove the old entry and add the copy in Applications. Return here to check access."
     alert.showsHelp = false
     alert.showsSuppressionButton = false
     alert.addButton(withTitle: "Open Accessibility Settings")

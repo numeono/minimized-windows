@@ -28,7 +28,7 @@ Ordinary left-clicks and drags pass through unchanged. Control-click also suppor
 
 ## Accessibility setup
 
-Open Accessibility Settings from the setup window and enable Minimized Windows. Return to the setup window and choose Try Again. A one-time confirmation explains how to open the list. If the gesture stops working after a permission change, reopen the app in Applications to check access again.
+Open Accessibility Settings from the setup window and enable Minimized Windows. The app checks permission when you return from Settings. You can also choose Try Again. If an update leaves an enabled entry that macOS no longer recognizes, remove that entry and add the current copy from Applications. A one-time confirmation explains how to open the list. If the gesture stops working after a permission change, reopen the app in Applications to check access again.
 
 ## Requirements
 
@@ -61,7 +61,7 @@ macOS requires Accessibility access for any app that reads window state from oth
 
 ## How it works
 
-The app reads minimized windows once when you open the picker. It asks each regular application for its minimized windows and reads their titles. For apps that lack that list, it checks each window's minimized flag. Choosing a window uses Accessibility to restore and raise it.
+The app reads minimized windows once when you open the picker. It queries up to three regular applications at a time and reads the titles of their minimized windows. For apps that lack that list, it checks each window's minimized flag. Choosing a window uses Accessibility to restore and raise it.
 
 A single mouse-button event tap handles the opening gesture and repeated clicks. To remember minimize order, the app subscribes to minimize and restore notifications once per regular app that supports them. Each subscription keeps up to 256 recent window identities and ends when that app quits. It caches the trigger area until the display configuration changes. There is no timer for cursor position, window state, Accessibility permission, or login-item status. Sparkle checks the GitHub update feed at launch and periodically afterward. Window titles stay on your Mac.
 
@@ -73,9 +73,11 @@ Version 1.13 and earlier need one final manual replacement to get this updater. 
 
 If both macOS accounts open the copy in `/Applications`, installing the update once replaces the app for both. If the other account already has it running, quit and reopen it there to load the new version. Copies installed in separate home folders update independently. Each account manages its own launch-at-login setting.
 
-The current download is for Apple silicon Macs. The app is ad-hoc signed and is not Apple-notarized. Update archives have separate Ed25519 signatures that Sparkle verifies before extraction. The private signing key stays in the release machine's Keychain, outside this repository.
+The current download is for Apple silicon Macs. The app is ad-hoc signed and is not Apple-notarized. With ad-hoc signing, macOS identifies each build by its code hash and may require Accessibility approval again after an update. Update archives have separate Ed25519 signatures that Sparkle verifies before extraction. The private signing key stays in the release machine's Keychain, outside this repository.
 
 ### Publishing an update
+
+When a Developer ID Application identity is available, set `MINIMIZED_WINDOWS_SIGN_IDENTITY` to that identity's certificate fingerprint before packaging. Use the same signing team and bundle identifier for subsequent releases. Moving from an ad-hoc build to Developer ID can require one more Accessibility approval. With the variable unset, the build script signs ad hoc.
 
 Increase both `CFBundleShortVersionString` and `CFBundleVersion` in `Sources/Info.plist`. Run `bash scripts/package-release.sh` on the release Mac. It builds the app, verifies its code signature, creates the ZIP, and generates `build/releases/appcast.xml` with a signed download entry. Signing uses the `minimized-windows` Keychain account created by Sparkle's `generate_keys` tool. Do not generate a replacement key for future releases; existing installations trust the public key embedded in the app.
 
